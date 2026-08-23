@@ -20,6 +20,13 @@ type User = { name: string; email: string; role: string }
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
 const storage = typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? localStorage : null
 
+function formatRequestError(error: unknown, fallback: string) {
+  if (error instanceof TypeError && error.message.toLowerCase().includes('fetch')) {
+    return `Cannot reach the DriveStock API at ${API_URL}. Start the backend with "npm run start:dev" from the backend folder.`
+  }
+  return error instanceof Error ? error.message : fallback
+}
+
 function App() {
   const [token, setToken] = useState(() => storage?.getItem('drivestock_token') || null)
   const [user, setUser] = useState<User | null>(() => {
@@ -28,6 +35,8 @@ function App() {
   })
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('')
+  const [availability, setAvailability] = useState('')
   const [email, setEmail] = useState('aarav@example.com')
   const [password, setPassword] = useState('CustomerPass123!')
   const [name, setName] = useState('')
@@ -42,19 +51,21 @@ function App() {
     if (token) void loadVehicles(token)
   }, [token])
 
-  async function loadVehicles(accessToken: string, search = '') {
+  async function loadVehicles(accessToken: string, search = query, selectedCategory = category, selectedAvailability = availability) {
     setLoading(true)
     setError('')
     try {
-      const endpoint = search
-        ? `${API_URL}/vehicles/search?make=${encodeURIComponent(search)}&model=${encodeURIComponent(search)}`
-        : `${API_URL}/vehicles`
+      const params = new URLSearchParams()
+      if (search) params.set('make', search)
+      if (selectedCategory) params.set('category', selectedCategory)
+      if (selectedAvailability) params.set('availability', selectedAvailability)
+      const endpoint = params.size ? `${API_URL}/vehicles/search?${params}` : `${API_URL}/vehicles`
       const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${accessToken}` } })
       if (!response.ok) throw new Error('Unable to load inventory')
       const data = await response.json()
       setVehicles(data.items || [])
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load inventory')
+      setError(formatRequestError(requestError, 'Unable to load inventory'))
     } finally {
       setLoading(false)
     }
@@ -86,7 +97,7 @@ function App() {
       setToken(data.accessToken)
       setUser(data.user)
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Login failed')
+      setError(formatRequestError(requestError, 'Login failed'))
     } finally {
       setLoading(false)
     }
@@ -105,9 +116,9 @@ function App() {
       const data = await response.json()
       if (!response.ok) throw new Error(data.message || 'Purchase failed')
       setNotice(`${vehicle.make} ${vehicle.model} reserved successfully.`)
-      await loadVehicles(token, query)
+      await loadVehicles(token)
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Purchase failed')
+      setError(formatRequestError(requestError, 'Purchase failed'))
     }
   }
 
@@ -122,7 +133,7 @@ function App() {
     })
     const data = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(data.message || 'Admin action failed')
-    await loadVehicles(token, query)
+    await loadVehicles(token)
     return data
   }
 
@@ -188,54 +199,20 @@ function App() {
 
   const available = vehicles.reduce((sum, vehicle) => sum + vehicle.quantity, 0)
   const lowStock = vehicles.filter((vehicle) => vehicle.status === 'LOW_STOCK').length
+  const activeFilter = category || availability
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-100">
-      <div className="mx-auto max-w-6xl">
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-slate-800 pb-6">
-          <div>
-            <p className="eyebrow">DriveStock / Live inventory</p>
-            <h1 className="mt-2 text-4xl font-bold text-white">Smart dealership inventory</h1>
-            <p className="mt-2 text-slate-400">Welcome back, {user?.name}</p>
-          </div>
-          <button type="button" onClick={logout} className="rounded-full border border-slate-700 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-cyan-400 hover:text-cyan-300">Sign out</button>
-        </div>
-
-        <div className="grid gap-6 md:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5"><p className="text-sm text-slate-400">Vehicle models</p><p className="mt-3 text-3xl font-semibold text-white">{vehicles.length}</p></div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5"><p className="text-sm text-slate-400">Available stock</p><p className="mt-3 text-3xl font-semibold text-emerald-400">{available}</p></div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5"><p className="text-sm text-slate-400">Low stock</p><p className="mt-3 text-3xl font-semibold text-amber-400">{lowStock}</p></div>
-        </div>
-
-        <form className="inventory-search" onSubmit={(event) => { event.preventDefault(); if (token) void loadVehicles(token, query) }}>
-          <input aria-label="Search inventory" placeholder="Search by make or model" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <button className="primary-button" type="submit">Search stock</button>
-        </form>
-        {notice && <p className="success-message">{notice}</p>}
-        {error && <p className="error-message">{error}</p>}
-        {loading && <p className="mt-8 text-slate-400">Loading live inventory...</p>}
-        {user?.role === 'ADMIN' && (
-          <section className="admin-panel">
-            <div><p className="eyebrow">Admin controls</p><h2 className="mt-1 text-2xl font-semibold text-white">Keep the lot healthy</h2></div>
-            <form onSubmit={createVehicle} className="admin-form">
-              <input aria-label="Vehicle make" placeholder="Make" value={newVehicle.make} onChange={(event) => setNewVehicle({ ...newVehicle, make: event.target.value })} required />
-              <input aria-label="Vehicle model" placeholder="Model" value={newVehicle.model} onChange={(event) => setNewVehicle({ ...newVehicle, model: event.target.value })} required />
-              <select aria-label="Vehicle category" value={newVehicle.category} onChange={(event) => setNewVehicle({ ...newVehicle, category: event.target.value })}><option>SUV</option><option>Sedan</option><option>Hatchback</option><option>Truck</option><option>EV</option></select>
-              <input aria-label="Vehicle price" type="number" min="1" placeholder="Price" value={newVehicle.price} onChange={(event) => setNewVehicle({ ...newVehicle, price: event.target.value })} required />
-              <input aria-label="Vehicle quantity" type="number" min="0" placeholder="Quantity" value={newVehicle.quantity} onChange={(event) => setNewVehicle({ ...newVehicle, quantity: event.target.value })} required />
-              <button className="primary-button" disabled={loading}>Add vehicle</button>
-            </form>
-          </section>
-        )}
-        <section className="mt-8 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-          {vehicles.map((vehicle) => (
-            <article key={vehicle.id} className="rounded-2xl border border-slate-800 bg-slate-950/80 p-5 transition hover:border-cyan-500/60 hover:shadow-lg hover:shadow-cyan-900/20">
-              <div className="mb-4 h-36 rounded-xl bg-gradient-to-br from-cyan-500/25 via-slate-800 to-slate-950 bg-cover bg-center" style={{ backgroundImage: vehicle.imageUrl ? `url(${vehicle.imageUrl})` : undefined }} />
-              <div className="flex items-start justify-between gap-3"><div><h2 className="text-xl font-semibold text-white">{vehicle.make} {vehicle.model}</h2><p className="mt-1 text-sm text-slate-400">{vehicle.year || 'Year n/a'} • {vehicle.category} • {vehicle.transmission || 'Transmission n/a'} • {vehicle.fuelType || 'Fuel n/a'}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${vehicle.status === 'IN_STOCK' ? 'bg-emerald-500/20 text-emerald-300' : vehicle.status === 'LOW_STOCK' ? 'bg-amber-500/20 text-amber-300' : 'bg-red-500/20 text-red-300'}`}>{vehicle.status}</span></div>
-              <div className="mt-5 flex items-center justify-between"><p className="text-2xl font-bold text-cyan-300">₹{vehicle.price.toLocaleString('en-IN')}</p>{user?.role === 'ADMIN' ? <div className="flex items-center gap-2"><input aria-label={`Restock ${vehicle.make} ${vehicle.model}`} className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-sm" type="number" min="1" placeholder="+" value={restockAmounts[vehicle.id] || ''} onChange={(event) => setRestockAmounts({ ...restockAmounts, [vehicle.id]: event.target.value })} /><button type="button" onClick={() => void restock(vehicle)} className="rounded-lg bg-emerald-400 px-3 py-2 text-sm font-semibold text-slate-950">Restock</button><button type="button" onClick={() => void removeVehicle(vehicle)} className="rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Delete</button></div> : <button type="button" disabled={vehicle.status === 'OUT_OF_STOCK'} onClick={() => void purchase(vehicle)} className="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400">{vehicle.status === 'OUT_OF_STOCK' ? 'Out of Stock' : 'Purchase'}</button>}</div>
-            </article>
-          ))}
-        </section>
+    <main className="dashboard-page">
+      <div className="dashboard-shell">
+        <header className="topbar"><div className="brandmark"><span className="brandmark-icon">DS</span><div><strong>DriveStock</strong><span>Inventory desk</span></div></div><div className="user-menu"><span className="user-avatar">{user?.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user?.name}</span><button type="button" onClick={logout} className="signout-button">Sign out</button></div></header>
+        <section className="hero-banner"><div><p className="eyebrow">{user?.role === 'ADMIN' ? 'Operations overview' : 'Browse the lot'}</p><h1>Find your next <em>great drive.</em></h1><p>Explore hand-picked vehicles with live availability and transparent pricing.</p></div><div className="hero-stat"><span>Live inventory</span><strong>{vehicles.length} models</strong><small>Updated just now</small></div></section>
+        <div className="metric-row"><div className="metric-card"><span className="metric-icon cyan">↗</span><div><small>Vehicle models</small><strong>{vehicles.length}</strong></div></div><div className="metric-card"><span className="metric-icon green">✓</span><div><small>Available units</small><strong>{available}</strong></div></div><div className="metric-card"><span className="metric-icon amber">!</span><div><small>Need attention</small><strong>{lowStock} low stock</strong></div></div></div>
+        <div className="catalog-toolbar"><div><p className="eyebrow">The collection</p><h2>Available vehicles</h2></div><form className="inventory-search" onSubmit={(event) => { event.preventDefault(); if (token) void loadVehicles(token) }}><input aria-label="Search inventory" placeholder="Search make or model" value={query} onChange={(event) => setQuery(event.target.value)} /><button className="primary-button" type="submit">Search</button></form></div>
+        <div className="filter-bar"><span className="filter-label">Filter by</span>{['', 'SUV', 'Sedan', 'Hatchback', 'Truck', 'EV'].map((item) => <button type="button" key={item || 'all'} className={`filter-chip ${category === item ? 'active' : ''}`} onClick={() => { setCategory(item); if (token) void loadVehicles(token, query, item, availability) }}>{item || 'All vehicles'}</button>)}<button type="button" className={`filter-chip ${availability === 'LOW_STOCK' ? 'active' : ''}`} onClick={() => { const next = availability === 'LOW_STOCK' ? '' : 'LOW_STOCK'; setAvailability(next); if (token) void loadVehicles(token, query, category, next) }}>Low stock</button>{activeFilter && <button type="button" className="clear-filter" onClick={() => { setCategory(''); setAvailability(''); if (token) void loadVehicles(token, query, '', '') }}>Clear</button>}</div>
+        {notice && <p className="success-message">{notice}</p>}{error && <p className="error-message">{error}</p>}{loading && <p className="loading-message">Loading live inventory...</p>}
+        {user?.role === 'ADMIN' && <section className="admin-panel"><div><p className="eyebrow">Admin controls</p><h2>Keep the lot healthy</h2></div><form onSubmit={createVehicle} className="admin-form"><input aria-label="Vehicle make" placeholder="Make" value={newVehicle.make} onChange={(event) => setNewVehicle({ ...newVehicle, make: event.target.value })} required /><input aria-label="Vehicle model" placeholder="Model" value={newVehicle.model} onChange={(event) => setNewVehicle({ ...newVehicle, model: event.target.value })} required /><select aria-label="Vehicle category" value={newVehicle.category} onChange={(event) => setNewVehicle({ ...newVehicle, category: event.target.value })}><option>SUV</option><option>Sedan</option><option>Hatchback</option><option>Truck</option><option>EV</option></select><input aria-label="Vehicle price" type="number" min="1" placeholder="Price" value={newVehicle.price} onChange={(event) => setNewVehicle({ ...newVehicle, price: event.target.value })} required /><input aria-label="Vehicle quantity" type="number" min="0" placeholder="Quantity" value={newVehicle.quantity} onChange={(event) => setNewVehicle({ ...newVehicle, quantity: event.target.value })} required /><button className="primary-button" disabled={loading}>Add vehicle</button></form></section>}
+        {!loading && vehicles.length === 0 && <div className="empty-state"><strong>No vehicles found</strong><span>Try a different search or clear the active filters.</span></div>}
+        <section className="vehicle-grid">{vehicles.map((vehicle) => <article key={vehicle.id} className="vehicle-card"><div className="vehicle-image-wrap"><img className="vehicle-image" src={vehicle.imageUrl || ''} alt={`${vehicle.make} ${vehicle.model}`} onError={(event) => { event.currentTarget.style.display = 'none' }} /><div className="vehicle-image-fallback">{vehicle.make.slice(0, 1)}{vehicle.model.slice(0, 1)}</div><span className={`status-pill ${vehicle.status.toLowerCase()}`}><span className="status-dot" />{vehicle.status.replace('_', ' ')}</span></div><div className="vehicle-content"><div className="vehicle-heading"><div><p className="vehicle-make">{vehicle.make}</p><h3>{vehicle.model}</h3></div><span className="vehicle-year">{vehicle.year || 'N/A'}</span></div><p className="vehicle-specs">{vehicle.category} <span /> {vehicle.transmission || 'Automatic'} <span /> {vehicle.fuelType || 'Petrol'}</p><div className="vehicle-footer"><div><small>Starting from</small><strong>₹{vehicle.price.toLocaleString('en-IN')}</strong></div>{user?.role === 'ADMIN' ? <div className="admin-actions"><input aria-label={`Restock ${vehicle.make} ${vehicle.model}`} type="number" min="1" placeholder="+" value={restockAmounts[vehicle.id] || ''} onChange={(event) => setRestockAmounts({ ...restockAmounts, [vehicle.id]: event.target.value })} /><button type="button" onClick={() => void restock(vehicle)} className="small-action green-action">Restock</button><button type="button" onClick={() => void removeVehicle(vehicle)} className="small-action delete-action">Delete</button></div> : <button type="button" disabled={vehicle.status === 'OUT_OF_STOCK'} onClick={() => void purchase(vehicle)} className="purchase-button">{vehicle.status === 'OUT_OF_STOCK' ? 'Unavailable' : 'Reserve vehicle →'}</button>}</div></div></article>)}</section>
       </div>
     </main>
   )
