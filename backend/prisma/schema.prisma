@@ -1,0 +1,75 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+enum VehicleCategory {
+  SUV
+  Sedan
+  Hatchback
+  Truck
+  EV
+}
+
+enum InventoryStatus {
+  IN_STOCK
+  LOW_STOCK
+  OUT_OF_STOCK
+}
+
+model User {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         Role      @default(CUSTOMER)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  purchases    Purchase[]
+}
+
+model Vehicle {
+  id          String          @id @default(uuid())
+  make        String
+  model       String
+  category    VehicleCategory
+  price       Float
+  quantity    Int
+  status      InventoryStatus @default(OUT_OF_STOCK)
+  description String?
+  imageUrl    String?
+  year        Int?
+  fuelType    String?
+  transmission String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  purchases   Purchase[]
+
+  @@index([make])
+  @@index([category])
+  @@index([status])
+  @@index([price])
+}
+
+model Purchase {
+  id             String   @id @default(uuid())
+  vehicleId      String
+  userId         String
+  quantity       Int
+  priceAtPurchase Float
+  createdAt      DateTime @default(now())
+  vehicle        Vehicle  @relation(fields: [vehicleId], references: [id])
+  user           User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([vehicleId])
+}
